@@ -1,4 +1,3 @@
-
 package com.procureflow.model;
 
 import jakarta.persistence.*;
@@ -16,18 +15,15 @@ public class PurchaseOrderEvent {
 
     private String action;
 
-    @Column(length = 1000)
     private String details;
 
     private String status;
 
     private LocalDateTime createdAt;
 
-    // Default constructor
     public PurchaseOrderEvent() {
     }
 
-    // Parameterized constructor
     public PurchaseOrderEvent(
             Long purchaseOrderId,
             String action,
@@ -41,15 +37,6 @@ public class PurchaseOrderEvent {
         this.createdAt = LocalDateTime.now();
     }
 
-    // Automatically set creation time
-    @PrePersist
-    public void prePersist() {
-        if (createdAt == null) {
-            createdAt = LocalDateTime.now();
-        }
-    }
-
-    // Getters
     public Long getId() {
         return id;
     }

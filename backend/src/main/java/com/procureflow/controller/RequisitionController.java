@@ -3,7 +3,11 @@ package com.procureflow.controller;
 
 import com.procureflow.model.Requisition;
 import com.procureflow.repository.RequisitionRepository;
+import com.procureflow.repository.WorkflowHistoryRepository;
+import com.procureflow.model.WorkflowHistory;
 import com.procureflow.service.WorkflowService;
+import com.procureflow.service.AuditLogService;
+import jakarta.servlet.http.HttpServletRequest;
 
 import jakarta.validation.Valid;
 
@@ -20,13 +24,19 @@ public class RequisitionController {
 
     private final RequisitionRepository repo;
     private final WorkflowService workflowService;
+    private final WorkflowHistoryRepository historyRepository;
+    private final AuditLogService auditLogService;
 
     public RequisitionController(
         RequisitionRepository repo,
-        WorkflowService workflowService
+        WorkflowService workflowService,
+        WorkflowHistoryRepository historyRepository,
+        AuditLogService auditLogService
     ) {
         this.repo = repo;
         this.workflowService = workflowService;
+        this.historyRepository = historyRepository;
+        this.auditLogService = auditLogService;
     }
 
     @GetMapping
@@ -38,20 +48,25 @@ public class RequisitionController {
     @ResponseStatus(HttpStatus.CREATED)
     public Requisition create(
         @Valid @RequestBody Requisition r,
-        Authentication authentication
+        Authentication authentication,
+        HttpServletRequest request
     ) {
         r.setStatus("PENDING");
         r.setRequestedBy(authentication.getName());
 
         workflowService.startWorkflow(r);
 
-        return repo.save(r);
+        Requisition saved = repo.save(r);
+        historyRepository.save(new WorkflowHistory(saved.getId(), saved.getItemName(), "SUBMITTED", null, saved.getStatus(), authentication.getName(), saved.getWorkflowStatus()));
+        auditLogService.logCurrentUser("CREATE", "REQUISITION", saved.getId(), "Submitted requisition: " + saved.getItemName(), request.getRemoteAddr());
+        return saved;
     }
 
     @PutMapping("/{id}/approve")
     public Requisition approve(
         @PathVariable Long id,
-        Authentication authentication
+        Authentication authentication,
+        HttpServletRequest request
     ) {
         Requisition r = getRequisition(id);
 
@@ -65,6 +80,8 @@ public class RequisitionController {
         }
 
         String approver = authentication.getName();
+        String oldStatus = r.getStatus();
+        Integer oldLevel = r.getCurrentApprovalLevel();
 
         workflowService.moveToNextLevel(r);
 
@@ -72,13 +89,17 @@ public class RequisitionController {
             r.setProcessedBy(approver);
         }
 
-        return repo.save(r);
+        Requisition saved = repo.save(r);
+        historyRepository.save(new WorkflowHistory(saved.getId(), saved.getItemName(), "APPROVED_LEVEL_" + oldLevel, oldStatus, saved.getStatus(), approver, "Approval decision recorded"));
+        auditLogService.logCurrentUser("APPROVE", "REQUISITION", saved.getId(), "Approved level " + oldLevel + "; status: " + saved.getStatus(), request.getRemoteAddr());
+        return saved;
     }
 
     @PutMapping("/{id}/reject")
     public Requisition reject(
         @PathVariable Long id,
-        Authentication authentication
+        Authentication authentication,
+        HttpServletRequest request
     ) {
         Requisition r = getRequisition(id);
 
@@ -91,16 +112,20 @@ public class RequisitionController {
             );
         }
 
+        String oldStatus = r.getStatus();
         r.setStatus("REJECTED");
         r.setWorkflowStatus("REJECTED");
         r.setProcessedBy(authentication.getName());
         r.setCurrentApprover(null);
 
-        return repo.save(r);
+        Requisition saved = repo.save(r);
+        historyRepository.save(new WorkflowHistory(saved.getId(), saved.getItemName(), "REJECTED", oldStatus, saved.getStatus(), authentication.getName(), "Requisition rejected"));
+        auditLogService.logCurrentUser("REJECT", "REQUISITION", saved.getId(), "Rejected requisition: " + saved.getItemName(), request.getRemoteAddr());
+        return saved;
     }
 
     @DeleteMapping("/{id}")
-    public void delete(@PathVariable Long id) {
+    public void delete(@PathVariable Long id, HttpServletRequest request) {
         if (!repo.existsById(id)) {
             throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
@@ -109,6 +134,7 @@ public class RequisitionController {
         }
 
         repo.deleteById(id);
+        auditLogService.logCurrentUser("DELETE", "REQUISITION", id, "Deleted requisition", request.getRemoteAddr());
     }
 
     private Requisition getRequisition(Long id) {

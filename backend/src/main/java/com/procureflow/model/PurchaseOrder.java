@@ -1,3 +1,4 @@
+
 package com.procureflow.model;
 
 import jakarta.persistence.*;
@@ -14,6 +15,9 @@ public class PurchaseOrder {
 
     @NotBlank
     private String orderNumber;
+
+    // Link this purchase order to its original requisition
+    private Long requisitionId;
 
     private String supplierName;
     private String itemName;
@@ -36,8 +40,7 @@ public class PurchaseOrder {
     @Column(length = 1000)
     private String deliveryNotes;
 
-    public PurchaseOrder() {
-    }
+    public PurchaseOrder() {}
 
     public Long getId() {
         return id;
@@ -49,6 +52,14 @@ public class PurchaseOrder {
 
     public void setOrderNumber(String orderNumber) {
         this.orderNumber = orderNumber;
+    }
+
+    public Long getRequisitionId() {
+        return requisitionId;
+    }
+
+    public void setRequisitionId(Long requisitionId) {
+        this.requisitionId = requisitionId;
     }
 
     public String getSupplierName() {

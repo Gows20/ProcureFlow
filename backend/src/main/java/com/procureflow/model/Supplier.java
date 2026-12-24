@@ -52,4 +52,3 @@ public class Supplier {
     public String getStatus() { return status; }
     public void setStatus(String v) { status = v; }
 }
-

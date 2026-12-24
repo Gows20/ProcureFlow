@@ -6,6 +6,8 @@ import com.procureflow.model.ApprovalRule;
 import com.procureflow.repository.ApprovalRuleRepository;
 import com.procureflow.repository.DepartmentRepository;
 import com.procureflow.repository.AppUserRepository;
+import com.procureflow.service.AuditLogService;
+import jakarta.servlet.http.HttpServletRequest;
 
 import jakarta.validation.Valid;
 
@@ -22,15 +24,18 @@ public class ApprovalRuleController {
     private final ApprovalRuleRepository repo;
     private final DepartmentRepository departmentRepo;
     private final AppUserRepository userRepo;
+    private final AuditLogService auditLogService;
 
     public ApprovalRuleController(
         ApprovalRuleRepository repo,
         DepartmentRepository departmentRepo,
-        AppUserRepository userRepo
+        AppUserRepository userRepo,
+        AuditLogService auditLogService
     ) {
         this.repo = repo;
         this.departmentRepo = departmentRepo;
         this.userRepo = userRepo;
+        this.auditLogService = auditLogService;
     }
 
     @GetMapping
@@ -47,7 +52,7 @@ public class ApprovalRuleController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ApprovalRule create(@Valid @RequestBody ApprovalRule rule) {
+    public ApprovalRule create(@Valid @RequestBody ApprovalRule rule, HttpServletRequest request) {
 
         if (rule.getDepartment() == null ||
             rule.getDepartment().getId() == null ||
@@ -69,13 +74,16 @@ public class ApprovalRuleController {
 
         validateAmounts(rule);
 
-        return repo.save(rule);
+        ApprovalRule saved = repo.save(rule);
+        auditLogService.logCurrentUser("CREATE", "APPROVAL_RULE", saved.getId(), "Created approval rule at level " + saved.getApprovalLevel(), request.getRemoteAddr());
+        return saved;
     }
 
     @PutMapping("/{id}")
     public ApprovalRule update(
         @PathVariable Long id,
-        @Valid @RequestBody ApprovalRule rule
+        @Valid @RequestBody ApprovalRule rule,
+        HttpServletRequest request
     ) {
         ApprovalRule existing = repo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(
@@ -110,12 +118,14 @@ public class ApprovalRuleController {
         existing.setMaximumAmount(rule.getMaximumAmount());
         existing.setStatus(rule.getStatus());
 
-        return repo.save(existing);
+        ApprovalRule saved = repo.save(existing);
+        auditLogService.logCurrentUser("UPDATE", "APPROVAL_RULE", saved.getId(), "Updated approval rule at level " + saved.getApprovalLevel(), request.getRemoteAddr());
+        return saved;
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
+    public void delete(@PathVariable Long id, HttpServletRequest request) {
         if (!repo.existsById(id)) {
             throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
@@ -124,6 +134,7 @@ public class ApprovalRuleController {
         }
 
         repo.deleteById(id);
+        auditLogService.logCurrentUser("DELETE", "APPROVAL_RULE", id, "Deleted approval rule", request.getRemoteAddr());
     }
 
     private void validateAmounts(ApprovalRule rule) {

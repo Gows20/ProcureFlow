@@ -1,4 +1,3 @@
-
 package com.procureflow.repository;
 
 import com.procureflow.model.PurchaseOrderEvent;
@@ -9,5 +8,5 @@ public interface PurchaseOrderEventRepository
         extends JpaRepository<PurchaseOrderEvent, Long> {
 
     List<PurchaseOrderEvent>
-    findByPurchaseOrderIdOrderByCreatedAtDesc(Long purchaseOrderId);
+    findByPurchaseOrderIdOrderByCreatedAtAsc(Long purchaseOrderId);
 }
