@@ -84,8 +84,55 @@ async function api(path, options = {}) {
   return JSON.parse(txt);
 }
 
+// ------------------------------------------------------------
+// DIGITAL APPROVAL CERTIFICATES
+// ------------------------------------------------------------
+async function downloadApprovalCertificate(id) {
+  const authToken = token();
+
+  const response = await fetch(
+    `${BASE}/approval-certificates/${id}/download`,
+    {
+      headers: authToken
+        ? { Authorization: `Bearer ${authToken}` }
+        : {}
+    }
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || `Certificate download failed (${response.status})`);
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+
+  link.href = url;
+  link.download = `ProcureFlow_Approval_Certificate_${id}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function verifyApprovalCertificate(id) {
+  const result = await api(`/approval-certificates/${id}/verify`);
+
+  window.alert(
+    `Certificate: ${result.certificateId}\n` +
+    `Requisition: ${result.requisitionId}\n` +
+    `Item: ${result.itemName}\n` +
+    `Status: ${result.status}\n\n` +
+    result.message
+  );
+}
+
 const sections = [
   'Dashboard',
+  'Notifications',
+  'AI Procurement Insights',
   'Supplier Management',
   'Supplier Compliance',
   'Procurement Requests',
@@ -94,9 +141,14 @@ const sections = [
   'Workflow History',
   'Audit Logs',
   'Purchase Order Management',
+  'Document Management',
   'Supplier Performance',
+  'Supplier Risk Prediction',
   'Approval Rules',
   'Departments',
+  'Budget Management',
+  'Inventory & Stock Management',
+  'Procurement Forecasting',
   'Reports'
 ];
 
@@ -110,6 +162,41 @@ export default function App() {
   });
 
   const [page, setPage] = useState('Dashboard');
+  const [insights, setInsights] = useState(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsError, setInsightsError] = useState('');
+  const [forecast, setForecast] = useState(null);
+  const [forecastLoading, setForecastLoading] = useState(false);
+  const [forecastError, setForecastError] = useState('');
+
+  async function loadInsights() {
+    setInsightsLoading(true);
+    setInsightsError('');
+    try {
+      const result = await api('/insights/overview');
+      setInsights(result);
+    } catch (e) {
+      setInsightsError(e.message || 'Unable to load procurement insights.');
+    } finally {
+      setInsightsLoading(false);
+    }
+  }
+
+  async function loadForecast() {
+    setForecastLoading(true);
+    setForecastError('');
+
+    try {
+      const result = await api('/forecasting/overview');
+      setForecast(result);
+    } catch (e) {
+      setForecastError(
+        e.message || 'Unable to load procurement forecast.'
+      );
+    } finally {
+      setForecastLoading(false);
+    }
+  }
 
   const [data, setData] = useState({
     requisitions: [],
@@ -130,11 +217,86 @@ export default function App() {
   const [editingDepartment, setEditingDepartment] = useState(null);
   const [poDetails, setPoDetails] = useState(null);
   const [poEvents, setPoEvents] = useState([]);
+  // Real-time notification state
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
 
+  async function loadNotifications() {
+    if (!user?.token) return;
+
+    setNotificationsLoading(true);
+
+    try {
+      const [rows, count] = await Promise.all([
+        api('/notifications'),
+        api('/notifications/unread-count')
+      ]);
+
+      setNotifications(Array.isArray(rows) ? rows : []);
+      setUnreadCount(Number(count?.unreadCount || 0));
+    } catch (e) {
+      console.error('Notification loading failed:', e.message);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }
+
+  async function markNotificationRead(id) {
+    try {
+      await api(`/notifications/${id}/read`, {
+        method: 'PUT'
+      });
+
+      await loadNotifications();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    try {
+      await api('/notifications/read-all', {
+        method: 'PUT'
+      });
+
+      await loadNotifications();
+      setSuccess('All notifications marked as read.');
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  useEffect(() => {
+    if (!user?.token) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+
+    loadNotifications();
+
+    const notificationTimer = window.setInterval(() => {
+      loadNotifications();
+    }, 30000);
+
+    return () => window.clearInterval(notificationTimer);
+  }, [user?.token]);
   const [login, setLogin] = useState({
     username: 'admin',
     password: 'Admin@123'
   });
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+const [chatInput, setChatInput] = useState('');
+const [chatBusy, setChatBusy] = useState(false);
+const [chatMessages, setChatMessages] = useState([
+  {
+    role: 'assistant',
+    text: 'Hello! I am ProcureFlow AI. How can I help you today?'
+  }
+]);
 
   const role = String(user?.role || '').toUpperCase();
   const canApprove = ['ADMIN', 'MANAGER'].includes(role);
@@ -209,6 +371,18 @@ export default function App() {
     if (user) load();
   }, [user]);
 
+  useEffect(() => {
+    if (user && page === 'AI Procurement Insights') {
+      loadInsights();
+    }
+  }, [user, page]);
+
+  useEffect(() => {
+    if (user && page === 'Procurement Forecasting') {
+      loadForecast();
+    }
+  }, [user, page]);
+
   async function signIn(e) {
     e.preventDefault();
     setBusy(true);
@@ -238,6 +412,45 @@ export default function App() {
     }
   }
 
+  async function sendChatMessage(e) {
+    e.preventDefault();
+
+    const message = chatInput.trim();
+    if (!message || chatBusy) return;
+
+    setChatMessages(current => [
+      ...current,
+      { role: 'user', text: message }
+    ]);
+    setChatInput('');
+    setChatBusy(true);
+
+    try {
+      const result = await api('/chatbot/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message })
+      });
+
+      setChatMessages(current => [
+        ...current,
+        {
+          role: 'assistant',
+          text: result?.reply || 'Sorry, I could not generate a response.'
+        }
+      ]);
+    } catch (error) {
+      setChatMessages(current => [
+        ...current,
+        {
+          role: 'assistant',
+          text: `Sorry, something went wrong: ${error.message}`
+        }
+      ]);
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   function logout() {
     sessionStorage.removeItem('pf_user');
     setUser(null);
@@ -259,6 +472,8 @@ export default function App() {
     setEditingDepartment(null);
     setPoDetails(null);
     setPoEvents([]);
+    setNotifications([]);
+    setUnreadCount(0);
     setError('');
     setSuccess('');
   }
@@ -834,17 +1049,62 @@ export default function App() {
               />
             </label>
 
-            <label>
-              Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={login.password}
-                onChange={e =>
-                  setLogin({ ...login, password: e.target.value })
-                }
-              />
-            </label>
+            <div className="password-field" style={{ width: '100%', marginBottom: '16px' }}>
+              <label htmlFor="procureflow-login-password" style={{ display: 'block', marginBottom: '8px' }}>
+                Password
+              </label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'stretch',
+                  gap: '8px',
+                  width: '100%'
+                }}
+              >
+                <input
+                  id="procureflow-login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={login.password}
+                  onChange={e =>
+                    setLogin({ ...login, password: e.target.value })
+                  }
+                  style={{
+                    flex: '1 1 auto',
+                    width: '0',
+                    minWidth: '0',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(current => !current)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flex: '0 0 76px',
+                    width: '76px',
+                    minWidth: '76px',
+                    padding: '10px 12px',
+                    margin: '0',
+                    border: '1px solid #243b80',
+                    borderRadius: '6px',
+                    backgroundColor: '#243b80',
+                    color: '#ffffff',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    visibility: 'visible',
+                    opacity: '1',
+                    position: 'static'
+                  }}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
 
             {error && <p className="error">{error}</p>}
 
@@ -987,9 +1247,32 @@ export default function App() {
             </h1>
           </div>
 
-          <button className="light" onClick={load}>
-            ↻ Refresh
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button className="light" onClick={load}>
+              ↻ Refresh
+            </button>
+            <button
+              className="light"
+              onClick={() => {
+                setPage('Notifications');
+                loadNotifications();
+              }}
+            >
+              🔔 Notifications
+              {unreadCount > 0 && (
+                <span style={{
+                  marginLeft: 8,
+                  background: '#dc2626',
+                  color: '#fff',
+                  borderRadius: 999,
+                  padding: '2px 7px',
+                  fontSize: 11
+                }}>
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
         </header>
 
         {error && <div className="alert">{error}</div>}
@@ -1041,6 +1324,41 @@ export default function App() {
                 }
               />
             </div>
+          
+            <div className="panel">
+              <h3>Approved Requests — Digital Certificates</h3>
+              <p className="muted">
+                Download approval certificates and verify completed approvals.
+              </p>
+              <Table
+                rows={data.requisitions.filter(
+                  r => r.status === 'APPROVED'
+                )}
+                columns={[
+                  'id',
+                  'itemName',
+                  'departmentName',
+                  'amount',
+                  'requestedBy',
+                  'processedBy'
+                ]}
+                page="Approval Certificates"
+                onDownloadCertificate={async row => {
+                  try {
+                    await downloadApprovalCertificate(row.id);
+                  } catch (error) {
+                    window.alert(error.message || 'Certificate download failed.');
+                  }
+                }}
+                onVerifyCertificate={async row => {
+                  try {
+                    await verifyApprovalCertificate(row.id);
+                  } catch (error) {
+                    window.alert(error.message || 'Certificate verification failed.');
+                  }
+                }}
+              />
+            </div>
           </section>
         )}
 
@@ -1081,6 +1399,95 @@ export default function App() {
                         )}
                       </div>
                       <span className="status-chip">{event.toStatus || '—'}</span>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {page === 'Notifications' && (
+          <section className="video-page">
+            <div className="welcome-banner">
+              <div>
+                <h2>Notifications</h2>
+                <p>Stay updated on approvals, purchase orders and supplier activity.</p>
+              </div>
+              <span className="pill-count">{unreadCount} unread</span>
+            </div>
+
+            <div className="panel">
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}>
+                <h3>Notification History</h3>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="light" onClick={loadNotifications}>
+                    ↻ Refresh
+                  </button>
+                  <button
+                    className="light"
+                    onClick={markAllNotificationsRead}
+                    disabled={unreadCount === 0}
+                  >
+                    Mark all as read
+                  </button>
+                </div>
+              </div>
+
+              {notificationsLoading && notifications.length === 0 ? (
+                <p>Loading notifications...</p>
+              ) : notifications.length === 0 ? (
+                <p className="muted">No notifications yet.</p>
+              ) : (
+                <div style={{ display: 'grid', gap: 12 }}>
+                  {notifications.map(notification => (
+                    <article
+                      key={notification.id}
+                      style={{
+                        border: '1px solid #e2e8f0',
+                        borderRadius: 10,
+                        padding: 14,
+                        background: notification.read ? '#fff' : '#f0f9ff'
+                      }}
+                    >
+                      <div style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 12,
+                        flexWrap: 'wrap'
+                      }}>
+                        <div>
+                          <h3 style={{ margin: '0 0 6px' }}>
+                            {notification.title}
+                          </h3>
+                          <p style={{ margin: '0 0 8px' }}>
+                            {notification.message}
+                          </p>
+                          <small>
+                            {notification.type || 'GENERAL'}
+                            {' · '}
+                            {notification.createdAt
+                              ? new Date(notification.createdAt).toLocaleString()
+                              : ''}
+                          </small>
+                        </div>
+
+                        {!notification.read && (
+                          <button
+                            className="light"
+                            onClick={() => markNotificationRead(notification.id)}
+                          >
+                            Mark as read
+                          </button>
+                        )}
+                      </div>
                     </article>
                   ))}
                 </div>
@@ -1374,7 +1781,12 @@ export default function App() {
                   ['Approval Center', 'Review assigned approvals', 'Approval Center'],
                   ['Workflow History', 'View request audit trail', 'Workflow History'],
                   ['Purchase Order Management', 'Track PO lifecycle and delivery', 'Purchase Orders'],
-                  ['Supplier Performance', 'Compare supplier fulfillment', 'Supplier Performance']
+                  ['Supplier Performance', 'Compare supplier fulfillment', 'Supplier Performance'],
+                  ['Supplier Risk Prediction', 'Assess supplier delivery, quality and compliance risks', 'Supplier Risk Prediction'],
+                  ['Budget Management', 'Allocate and monitor departmental budgets', 'Budget Management'],
+                  ['Inventory & Stock Management', 'Manage items, stock levels and movements', 'Inventory & Stock Management'],
+                  ['Document Management', 'Upload, download and manage purchase order documents', 'Document Management'],
+                  ['Procurement Forecasting', 'Predict upcoming procurement demand and spending', 'Procurement Forecasting']
                 ].map(([name, desc, target]) => (
                   <button
                     key={name}
@@ -1400,12 +1812,19 @@ export default function App() {
         )}
 
         {page !== 'Dashboard' &&
+          page !== 'AI Procurement Insights' &&
           page !== 'Reports' &&
           page !== 'Approval Center' &&
           page !== 'Workflow History' &&
           page !== 'Supplier Performance' &&
           page !== 'Supplier Compliance' &&
-          page !== 'Audit Logs' && (
+          page !== 'Supplier Risk Prediction' &&
+          page !== 'Budget Management' &&
+          page !== 'Inventory & Stock Management' &&
+          page !== 'Audit Logs' &&
+          page !== 'Notifications' &&
+          page !== 'Document Management' &&
+          page !== 'Procurement Forecasting' && (
             <>
               <div className="panel">
                 <h3>
@@ -1860,8 +2279,343 @@ export default function App() {
             </>
           )}
 
+        {page === 'AI Procurement Insights' && (
+          <section className="video-page">
+            <div className="welcome-banner">
+              <div>
+                <h2>AI Procurement Insights</h2>
+                <p>Data-driven procurement monitoring, risk indicators and recommendations.</p>
+              </div>
+              <button type="button" onClick={loadInsights} disabled={insightsLoading}>
+                {insightsLoading ? 'Analyzing...' : '↻ Refresh Insights'}
+              </button>
+            </div>
+
+            {insightsLoading && !insights && (
+              <div className="panel"><p>Analyzing procurement records...</p></div>
+            )}
+
+            {insightsError && <div className="alert">{insightsError}</div>}
+
+            {insights && (
+              <>
+                <div className="cards dashboard-kpis">
+                  {[
+                    ['Total Spend', `₹${Number(insights.totalSpend || 0).toLocaleString('en-IN')}`],
+                    ['Purchase Orders', Number(insights.totalPurchaseOrders || 0)],
+                    ['Requisitions', Number(insights.totalRequisitions || 0)],
+                    ['Suppliers', Number(insights.totalSuppliers || 0)],
+                    ['Pending Requests', Number(insights.pendingRequests || 0)],
+                    ['Requested Amount', `₹${Number(insights.requestedAmount || 0).toLocaleString('en-IN')}`]
+                  ].map(([label, value]) => (
+                    <div className="stat" key={label}>
+                      <small>{label}</small>
+                      <strong>{value}</strong>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="panel chart-panel">
+                  <h3>Monthly Procurement Spending</h3>
+                  {insights.monthlySpend?.length ? (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <LineChart data={insights.monthlySpend}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="month" />
+                        <YAxis />
+                        <Tooltip formatter={value => `₹${Number(value).toLocaleString('en-IN')}`} />
+                        <Legend />
+                        <Line type="monotone" dataKey="amount" name="Spending" stroke="#243b80" strokeWidth={3} activeDot={{ r: 7 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  ) : <p className="muted">No monthly spending data available.</p>}
+                </div>
+
+                <div className="panel chart-panel">
+                  <h3>Purchase Order Status</h3>
+                  {Object.keys(insights.orderStatuses || {}).length ? (
+                    <ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie
+                          data={Object.entries(insights.orderStatuses).map(([name, value]) => ({ name, value }))}
+                          dataKey="value"
+                          nameKey="name"
+                          outerRadius={95}
+                          label
+                        >
+                          {Object.keys(insights.orderStatuses).map((status, index) => (
+                            <Cell key={status} fill={['#16a34a', '#f59e0b', '#ef4444', '#3b82f6'][index % 4]} />
+                          ))}
+                        </Pie>
+                        <Tooltip />
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : <p className="muted">No purchase orders available.</p>}
+                </div>
+
+                <div className="panel">
+                  <h3>Procurement Alerts</h3>
+                  {insights.alerts?.length ? (
+                    <div className="history-list">
+                      {insights.alerts.map((alert, index) => (
+                        <article className="history-item" key={`${alert.type || 'alert'}-${index}`}>
+                          <span className="history-dot" />
+                          <div>
+                            <b>{alert.title}</b>
+                            <p>{alert.message}</p>
+                            <small>Severity: {alert.severity}</small>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : <p className="muted">No procurement alerts detected.</p>}
+                </div>
+
+                <div className="panel">
+                  <h3>Supplier Risk Indicators</h3>
+                  {insights.supplierRisks?.length ? (
+                    <div className="tablewrap">
+                      <table>
+                        <thead><tr><th>Supplier</th><th>Delivery Score</th><th>Quality Score</th><th>Overall Score</th><th>Risk Level</th></tr></thead>
+                        <tbody>
+                          {insights.supplierRisks.map(supplier => (
+                            <tr key={supplier.supplierId}>
+                              <td>{supplier.supplierName}</td>
+                              <td>{supplier.deliveryScore}%</td>
+                              <td>{supplier.qualityScore}%</td>
+                              <td>{supplier.overallScore}%</td>
+                              <td><span className="status-chip">{supplier.riskLevel}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : <p className="muted">No high-risk suppliers identified from available performance scores.</p>}
+                </div>
+
+                <div className="panel">
+                  <h3>Automatic Recommendations</h3>
+                  {insights.recommendations?.length ? insights.recommendations.map((recommendation, index) => (
+                    <article className="history-item" key={index}>
+                      <span className="history-dot" />
+                      <p>{recommendation}</p>
+                    </article>
+                  )) : <p className="muted">No recommendations available.</p>}
+                </div>
+
+                <p className="muted">
+                  Last analyzed: {insights.generatedAt ? new Date(insights.generatedAt).toLocaleString() : '—'}
+                </p>
+              </>
+            )}
+          </section>
+        )}
+
+        {page === 'Procurement Forecasting' && (
+          <section className="video-page">
+            <div className="welcome-banner">
+              <div>
+                <h2>Procurement Forecasting</h2>
+                <p>
+                  Analyze historical procurement demand and estimate
+                  spending for the next three months.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={loadForecast}
+                disabled={forecastLoading}
+              >
+                {forecastLoading ? 'Analyzing...' : '↻ Refresh Forecast'}
+              </button>
+            </div>
+
+            {forecastLoading && !forecast && (
+              <div className="panel">
+                Loading procurement forecast...
+              </div>
+            )}
+
+            {forecastError && (
+              <div className="panel">
+                <p style={{ color: '#dc2626' }}>{forecastError}</p>
+                <button type="button" onClick={loadForecast}>
+                  Try Again
+                </button>
+              </div>
+            )}
+
+            {forecast && (() => {
+              const currency = value =>
+                new Intl.NumberFormat('en-IN', {
+                  style: 'currency',
+                  currency: 'INR',
+                  maximumFractionDigits: 0
+                }).format(Number(value || 0));
+
+              const history = forecast.monthlyHistory || [];
+              const predictions =
+                forecast.nextThreeMonthsForecast || [];
+              const departments = forecast.departmentForecast || [];
+
+              const historyMax = Math.max(
+                1,
+                ...history.map(x => Number(x.amount || 0))
+              );
+
+              const departmentMax = Math.max(
+                1,
+                ...departments.map(x => Number(x.totalAmount || 0))
+              );
+
+              return (
+                <>
+                  <div className="cards">
+                    <div className="stat">
+                      <small>Total Procurement Demand</small>
+                      <strong>{currency(forecast.totalDemand)}</strong>
+                    </div>
+
+                    <div className="stat">
+                      <small>Valid Requests</small>
+                      <strong>{forecast.validRequests ?? 0}</strong>
+                    </div>
+
+                    <div className="stat">
+                      <small>Average Monthly Demand</small>
+                      <strong>
+                        {currency(forecast.averageMonthlyDemand)}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="panel">
+                    <h3>Monthly Procurement History</h3>
+                    <p className="muted">
+                      Actual submitted procurement demand over the
+                      previous six months.
+                    </p>
+
+                    {history.length === 0 ? (
+                      <p className="muted">No monthly history available.</p>
+                    ) : history.map((item, index) => (
+                      <div key={item.month || index}
+                        style={{ marginBottom: 18 }}>
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          marginBottom: 6
+                        }}>
+                          <b>{item.month}</b>
+                          <span>{currency(item.amount)}</span>
+                        </div>
+
+                        <div style={{
+                          height: 12,
+                          background: '#e5e7eb',
+                          borderRadius: 20,
+                          overflow: 'hidden'
+                        }}>
+                          <div style={{
+                            width: `${Number(item.amount || 0) / historyMax * 100}%`,
+                            height: '100%',
+                            background: '#2563eb',
+                            borderRadius: 20
+                          }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="panel">
+                    <h3>Next Three Months Forecast</h3>
+                    <p className="muted">
+                      Estimated demand calculated using a three-month
+                      moving average.
+                    </p>
+
+                    <div className="cards">
+                      {predictions.map((item, index) => (
+                        <div className="stat" key={item.month || index}>
+                          <small>{item.month}</small>
+                          <strong>
+                            {currency(item.forecastAmount)}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="panel">
+                    <h3>Department-wise Procurement Demand</h3>
+
+                    {departments.length === 0 ? (
+                      <p className="muted">
+                        No department demand data available.
+                      </p>
+                    ) : departments.map((item, index) => (
+                      <div key={item.department || index}
+                        style={{ marginBottom: 18 }}>
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          marginBottom: 6
+                        }}>
+                          <b>{item.department}</b>
+                          <span>{currency(item.totalAmount)}</span>
+                        </div>
+
+                        <div style={{
+                          height: 12,
+                          background: '#e5e7eb',
+                          borderRadius: 20,
+                          overflow: 'hidden'
+                        }}>
+                          <div style={{
+                            width: `${Number(item.totalAmount || 0) / departmentMax * 100}%`,
+                            height: '100%',
+                            background: '#0d9488',
+                            borderRadius: 20
+                          }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p className="muted">
+                    Forecasting method: {forecast.method}
+                  </p>
+                </>
+              );
+            })()}
+          </section>
+        )}
+
+        {page === 'Budget Management' && (
+          <BudgetManagementPage
+            departments={data.departments}
+            role={role}
+          />
+        )}
+
+        {page === 'Inventory & Stock Management' && (
+          <InventoryManagementPage role={role} />
+        )}
+
+        {page === 'Document Management' && (
+          <DocumentManagementPage orders={data.orders} role={role} />
+        )}
+
         {page === 'Supplier Compliance' && (
           <SupplierCompliancePage suppliers={data.suppliers} role={role} />
+        )}
+
+        {page === 'Supplier Risk Prediction' && (
+          <SupplierRiskPage />
         )}
 
         {page === 'Audit Logs' && role === 'ADMIN' && (
@@ -2040,7 +2794,185 @@ export default function App() {
         )}
 
         <footer>
+                  {/* ProcureFlow AI Chatbot */}
+        <div
+          style={{
+            position: 'fixed',
+            right: '25px',
+            bottom: '25px',
+            zIndex: 9999
+          }}
+        >
+          {chatOpen && (
+            <div
+              style={{
+                width: '350px',
+                height: '460px',
+                maxWidth: 'calc(100vw - 30px)',
+                background: '#ffffff',
+                borderRadius: '14px',
+                boxShadow: '0 8px 35px rgba(0,0,0,0.22)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                marginBottom: '12px',
+                border: '1px solid #e2e8f0'
+              }}
+            >
+              <div
+                style={{
+                  background: '#243b80',
+                  color: 'white',
+                  padding: '16px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}
+              >
+                <div>
+                  <b>PF · ProcureFlow AI</b>
+                  <div style={{ fontSize: '11px', marginTop: '4px' }}>
+                    Your intelligent procurement assistant
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(false)}
+                  style={{
+                    background: 'transparent',
+                    color: 'white',
+                    border: 'none',
+                    fontSize: '22px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: 'auto',
+                  padding: '14px',
+                  background: '#f8fafc'
+                }}
+              >
+                {chatMessages.map((msg, index) => (
+                  <div
+                    key={index}
+                    style={{
+                      display: 'flex',
+                      justifyContent:
+                        msg.role === 'user' ? 'flex-end' : 'flex-start',
+                      marginBottom: '12px'
+                    }}
+                  >
+                    <div
+                      style={{
+                        maxWidth: '85%',
+                        padding: '10px 13px',
+                        borderRadius: '12px',
+                        background:
+                          msg.role === 'user' ? '#243b80' : '#ffffff',
+                        color:
+                          msg.role === 'user' ? '#ffffff' : '#1e293b',
+                        border:
+                          msg.role === 'user'
+                            ? 'none'
+                            : '1px solid #e2e8f0',
+                        fontSize: '13px',
+                        lineHeight: '1.5',
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                ))}
+
+                {chatBusy && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: '#64748b',
+                      padding: '8px'
+                    }}
+                  >
+                    ProcureFlow AI is typing...
+                  </div>
+                )}
+              </div>
+
+              <form
+                onSubmit={sendChatMessage}
+                style={{
+                  display: 'flex',
+                  gap: '7px',
+                  padding: '12px',
+                  borderTop: '1px solid #e2e8f0',
+                  background: '#ffffff'
+                }}
+              >
+                <input
+                  value={chatInput}
+                  onChange={e => setChatInput(e.target.value)}
+                  placeholder="Ask me anything..."
+                  disabled={chatBusy}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '10px',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '7px',
+                    fontSize: '13px'
+                  }}
+                />
+
+                <button
+                  type="submit"
+                  disabled={chatBusy || !chatInput.trim()}
+                  style={{
+                    background: '#243b80',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '7px',
+                    padding: '0 14px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Send
+                </button>
+              </form>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setChatOpen(open => !open)}
+            style={{
+              width: '62px',
+              height: '62px',
+              borderRadius: '50%',
+              background: '#243b80',
+              color: '#ffffff',
+              border: 'none',
+              boxShadow: '0 4px 15px rgba(0,0,0,0.25)',
+              fontSize: '25px',
+              cursor: 'pointer',
+              float: 'right'
+            }}
+            title="Chat with ProcureFlow AI"
+          >
+            {chatOpen ? '×' : '💬'}
+          </button>
+        </div>
+
+        <footer>
           ProcureFlow · Enterprise Procurement Management
+        </footer>
         </footer>
       </main>
     </div>
@@ -2529,6 +3461,690 @@ function SupplierCompliancePage({ suppliers, role }) {
   );
 }
 
+
+function SupplierRiskPage() {
+  const [assessments, setAssessments] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [filter, setFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+
+  async function refresh() {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await api('/supplier-risk');
+      setAssessments(Array.isArray(result) ? result : []);
+      setLastUpdated(new Date());
+    } catch (e) {
+      setError(e.message || 'Unable to load supplier risk assessments.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const counts = assessments.reduce((acc, item) => {
+    const level = String(item.riskLevel || 'LOW').toUpperCase();
+    acc[level] = (acc[level] || 0) + 1;
+    return acc;
+  }, {});
+
+  const filtered = assessments.filter(item => {
+    const text = [
+      item.supplierName,
+      item.companyName,
+      item.email,
+      item.supplierStatus,
+      item.riskLevel,
+      ...(item.riskFactors || [])
+    ].join(' ').toLowerCase();
+    return (filter === 'ALL' || String(item.riskLevel).toUpperCase() === filter)
+      && text.includes(search.toLowerCase());
+  });
+
+  const levelStyle = level => {
+    const value = String(level || '').toUpperCase();
+    if (value === 'HIGH') return { color: '#b91c1c', background: '#fee2e2' };
+    if (value === 'MEDIUM') return { color: '#b45309', background: '#fef3c7' };
+    return { color: '#15803d', background: '#dcfce7' };
+  };
+
+  return (
+    <section className="video-page">
+      <div className="welcome-banner">
+        <div>
+          <h2>Supplier Risk Prediction</h2>
+          <p>Assess supplier risk using delivery performance, quality scores, compliance verification and document expiry.</p>
+          {lastUpdated && <small className="muted">Last assessed: {lastUpdated.toLocaleString()}</small>}
+        </div>
+        <button type="button" onClick={refresh} disabled={loading}>
+          {loading ? 'Assessing...' : '↻ Refresh Assessment'}
+        </button>
+      </div>
+
+      {error && <div className="alert">{error}</div>}
+
+      <div className="cards dashboard-kpis">
+        {[
+          ['Suppliers Assessed', assessments.length],
+          ['Low Risk', counts.LOW || 0],
+          ['Medium Risk', counts.MEDIUM || 0],
+          ['High Risk', counts.HIGH || 0]
+        ].map(([label, value]) => (
+          <div className="stat" key={label}>
+            <small>{label}</small>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="panel">
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end', justifyContent: 'space-between' }}>
+          <div>
+            <h3>Supplier Risk Register</h3>
+            <p className="muted">Risk score is rule-based and calculated from the latest saved supplier records.</p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              aria-label="Search suppliers"
+              placeholder="Search supplier..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              style={{ minWidth: 190 }}
+            />
+            <select aria-label="Filter risk level" value={filter} onChange={e => setFilter(e.target.value)}>
+              <option value="ALL">All risk levels</option>
+              <option value="LOW">Low risk</option>
+              <option value="MEDIUM">Medium risk</option>
+              <option value="HIGH">High risk</option>
+            </select>
+          </div>
+        </div>
+
+        {loading && !assessments.length ? (
+          <p className="muted">Calculating supplier risk assessments...</p>
+        ) : !filtered.length ? (
+          <p className="muted">{assessments.length ? 'No suppliers match this filter.' : 'No suppliers are available for assessment yet.'}</p>
+        ) : (
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Supplier</th>
+                  <th>Delivery</th>
+                  <th>Quality</th>
+                  <th>Compliance</th>
+                  <th>Risk Score</th>
+                  <th>Risk Level</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(item => (
+                  <tr key={item.supplierId}>
+                    <td>
+                      <b>{item.supplierName || item.companyName || `Supplier ${item.supplierId}`}</b>
+                      <div className="muted" style={{ fontSize: 12 }}>{item.email || '—'}</div>
+                    </td>
+                    <td>{item.deliveryScore == null ? 'No data' : `${item.deliveryScore}%`}</td>
+                    <td>{item.qualityScore == null ? 'No data' : `${item.qualityScore}%`}</td>
+                    <td>
+                      <div>{item.complianceDocuments || 0} documents</div>
+                      <small className="muted">
+                        {item.expiredDocuments || 0} expired · {item.pendingDocuments || 0} pending · {item.rejectedDocuments || 0} rejected
+                      </small>
+                    </td>
+                    <td>
+                      <div style={{ minWidth: 100 }}>
+                        <b>{item.riskScore}/100</b>
+                        <div style={{ height: 7, background: '#e2e8f0', borderRadius: 10, overflow: 'hidden', marginTop: 5 }}>
+                          <div style={{ height: '100%', width: `${Math.min(100, Math.max(0, Number(item.riskScore || 0)))}%`, background: item.riskLevel === 'HIGH' ? '#dc2626' : item.riskLevel === 'MEDIUM' ? '#f59e0b' : '#16a34a' }} />
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="status-chip" style={{ ...levelStyle(item.riskLevel), fontWeight: 700 }}>
+                        {item.riskLevel || 'LOW'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {filtered.map(item => (
+        <div className="panel" key={`details-${item.supplierId}`}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <h3>{item.supplierName || item.companyName || `Supplier ${item.supplierId}`} — Risk Analysis</h3>
+            <span className="status-chip" style={{ ...levelStyle(item.riskLevel), fontWeight: 700 }}>
+              {item.riskScore}/100 · {item.riskLevel}
+            </span>
+          </div>
+          <div className="chart-grid">
+            <div>
+              <b>Risk Factors</b>
+              {item.riskFactors?.length ? (
+                <ul>{item.riskFactors.map((factor, index) => <li key={index}>{factor}</li>)}</ul>
+              ) : <p className="muted">No risk factors detected.</p>}
+            </div>
+            <div>
+              <b>Recommended Actions</b>
+              {item.recommendations?.length ? (
+                <ul>{item.recommendations.map((recommendation, index) => <li key={index}>{recommendation}</li>)}</ul>
+              ) : <p className="muted">No additional action recommended.</p>}
+            </div>
+          </div>
+        </div>
+      ))}
+
+      <div className="panel">
+        <h3>Risk Scoring Guide</h3>
+        <p><b>LOW (0–29):</b> Routine monitoring.</p>
+        <p><b>MEDIUM (30–59):</b> Follow up on identified issues.</p>
+        <p><b>HIGH (60–100):</b> Prioritize corrective action and management review.</p>
+        <p className="muted">This is a transparent, rule-based assessment, not a trained machine-learning prediction. Missing performance or compliance data increases uncertainty and is reflected in the score.</p>
+      </div>
+    </section>
+  );
+}
+
+
+function BudgetManagementPage({ departments, role }) {
+  const [budgets, setBudgets] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [editing, setEditing] = useState(null);
+
+  const isAdmin = String(role || '').toUpperCase() === 'ADMIN';
+  const safeDepartments = Array.isArray(departments) ? departments : [];
+
+  const [form, setForm] = useState({
+    departmentId: '',
+    fiscalYear: new Date().getFullYear(),
+    allocatedAmount: ''
+  });
+
+  async function refresh() {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await api('/budgets');
+      setBudgets(Array.isArray(result) ? result : []);
+    } catch (e) {
+      setError(e.message || 'Unable to load budgets.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  function resetForm() {
+    setEditing(null);
+    setForm({
+      departmentId: '',
+      fiscalYear: new Date().getFullYear(),
+      allocatedAmount: ''
+    });
+  }
+
+  async function saveBudget(e) {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const payload = {
+        departmentId: Number(form.departmentId),
+        fiscalYear: Number(form.fiscalYear),
+        allocatedAmount: Number(form.allocatedAmount)
+      };
+
+      if (!payload.departmentId) {
+        throw new Error('Please select a department.');
+      }
+      if (!Number.isInteger(payload.fiscalYear) || payload.fiscalYear < 2000) {
+        throw new Error('Enter a valid fiscal year.');
+      }
+      if (!Number.isFinite(payload.allocatedAmount) || payload.allocatedAmount <= 0) {
+        throw new Error('Budget allocation must be greater than zero.');
+      }
+
+      if (editing) {
+        await api(`/budgets/${editing.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        setSuccess('Department budget updated successfully.');
+      } else {
+        await api('/budgets', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        setSuccess('Department budget created successfully.');
+      }
+
+      resetForm();
+      await refresh();
+    } catch (e) {
+      setError(e.message || 'Unable to save budget.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function editBudget(row) {
+    setEditing(row);
+    setForm({
+      departmentId: String(row.departmentId),
+      fiscalYear: row.fiscalYear,
+      allocatedAmount: String(row.allocatedAmount)
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function deleteBudget(row) {
+    if (!window.confirm(
+      `Delete the ${row.fiscalYear} budget for ${row.departmentName}?`
+    )) return;
+
+    setError('');
+    setSuccess('');
+    try {
+      await api(`/budgets/${row.id}`, { method: 'DELETE' });
+      setSuccess('Budget deleted successfully.');
+      if (editing?.id === row.id) resetForm();
+      await refresh();
+    } catch (e) {
+      setError(e.message || 'Unable to delete budget.');
+    }
+  }
+
+  const totalAllocated = budgets.reduce(
+    (sum, b) => sum + Number(b.allocatedAmount || 0), 0
+  );
+  const totalSpend = budgets.reduce(
+    (sum, b) => sum + Number(b.actualSpend || 0), 0
+  );
+  const totalRemaining = budgets.reduce(
+    (sum, b) => sum + Number(b.remainingBudget || 0), 0
+  );
+  const exceeded = budgets.filter(b => b.status === 'EXCEEDED').length;
+  const warnings = budgets.filter(b => b.status === 'WARNING').length;
+
+  function money(value) {
+    return `₹${Number(value || 0).toLocaleString('en-IN', {
+      maximumFractionDigits: 2
+    })}`;
+  }
+
+  function statusColor(status) {
+    if (status === 'EXCEEDED') return '#dc2626';
+    if (status === 'WARNING') return '#d97706';
+    return '#15803d';
+  }
+
+  return (
+    <section className="video-page">
+      <div className="welcome-banner">
+        <div>
+          <h2>Budget Management</h2>
+          <p>Allocate departmental budgets and monitor purchase-order spending.</p>
+        </div>
+        <button type="button" className="light" onClick={refresh}>
+          ↻ Refresh
+        </button>
+      </div>
+
+      {error && <div className="alert">{error}</div>}
+      {success && (
+        <div className="alert" style={{ color: '#15803d' }}>{success}</div>
+      )}
+
+      <div className="cards">
+        {[
+          ['Total Allocated', money(totalAllocated)],
+          ['Purchase Order Spend', money(totalSpend)],
+          ['Remaining Budget', money(totalRemaining)],
+          ['Budget Warnings', warnings],
+          ['Exceeded Budgets', exceeded]
+        ].map(([label, value]) => (
+          <div className="stat" key={label}>
+            <small>{label}</small>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+
+      {isAdmin && (
+        <div className="panel">
+          <h3>{editing ? 'Edit Department Budget' : 'Allocate Department Budget'}</h3>
+          <form className="entry" onSubmit={saveBudget}>
+            <label>
+              Department
+              <select
+                required
+                value={form.departmentId}
+                onChange={e => setForm({ ...form, departmentId: e.target.value })}
+              >
+                <option value="">Select department</option>
+                {safeDepartments.map(department => (
+                  <option key={department.id} value={department.id}>
+                    {department.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Fiscal Year
+              <input
+                required
+                type="number"
+                min="2000"
+                value={form.fiscalYear}
+                onChange={e => setForm({ ...form, fiscalYear: e.target.value })}
+              />
+            </label>
+
+            <label>
+              Allocated Amount (₹)
+              <input
+                required
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="Example: 500000"
+                value={form.allocatedAmount}
+                onChange={e => setForm({ ...form, allocatedAmount: e.target.value })}
+              />
+            </label>
+
+            <div style={{
+              display: 'flex',
+              gap: 10,
+              flexWrap: 'wrap',
+              alignItems: 'end'
+            }}>
+              <button type="submit" disabled={saving}>
+                {saving ? 'Saving...' : editing ? 'Update Budget' : 'Allocate Budget'}
+              </button>
+              {editing && (
+                <button type="button" className="light" onClick={resetForm}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {!safeDepartments.length && (
+            <p className="muted">
+              Add a department in Departments before allocating a budget.
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="panel">
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          flexWrap: 'wrap'
+        }}>
+          <h3>Department Budget Overview</h3>
+          <span className="muted">{budgets.length} budget records</span>
+        </div>
+
+        {loading ? (
+          <p className="muted">Loading budgets...</p>
+        ) : !budgets.length ? (
+          <p className="muted">
+            No budgets found. Allocate a department budget to get started.
+          </p>
+        ) : (
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Year</th>
+                  <th>Allocated</th>
+                  <th>PO Spend</th>
+                  <th>Remaining</th>
+                  <th>Utilization</th>
+                  <th>Status</th>
+                  {isAdmin && <th>Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {budgets.map(row => {
+                  const percentage = Number(row.utilizationPercentage || 0);
+                  return (
+                    <tr key={row.id}>
+                      <td>{row.departmentName}</td>
+                      <td>{row.fiscalYear}</td>
+                      <td>{money(row.allocatedAmount)}</td>
+                      <td>{money(row.actualSpend)}</td>
+                      <td>{money(row.remainingBudget)}</td>
+                      <td style={{ minWidth: 130 }}>
+                        <b>{percentage.toFixed(1)}%</b>
+                        <div style={{
+                          height: 7,
+                          background: '#e5e7eb',
+                          borderRadius: 10,
+                          overflow: 'hidden',
+                          marginTop: 6
+                        }}>
+                          <div style={{
+                            height: '100%',
+                            width: `${Math.min(percentage, 100)}%`,
+                            background: statusColor(row.status),
+                            borderRadius: 10
+                          }} />
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className="status-chip"
+                          style={{ color: statusColor(row.status), fontWeight: 700 }}
+                        >
+                          {row.status || 'WITHIN_BUDGET'}
+                        </span>
+                      </td>
+                      {isAdmin && (
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="mini"
+                              onClick={() => editBudget(row)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="mini danger"
+                              onClick={() => deleteBudget(row)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <p className="muted" style={{ marginTop: 14 }}>
+          Spending is calculated from purchase orders linked to requisitions and
+          attributed to their departments. Manual purchase orders without a linked
+          requisition are not included.
+        </p>
+      </div>
+
+      {(warnings > 0 || exceeded > 0) && (
+        <div className="panel">
+          <h3>Budget Alerts</h3>
+          {budgets
+            .filter(b => ['WARNING', 'EXCEEDED'].includes(b.status))
+            .map(b => (
+              <p
+                key={b.id}
+                style={{ color: statusColor(b.status), fontWeight: 600 }}
+              >
+                {b.departmentName} ({b.fiscalYear}): {b.status} —{' '}
+                {Number(b.utilizationPercentage || 0).toFixed(1)}% utilized.
+              </p>
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+function InventoryManagementPage({ role }) {
+  const isAdmin = String(role || '').toUpperCase() === 'ADMIN';
+  const [items, setItems] = useState([]);
+  const [movements, setMovements] = useState([]);
+  const [dashboard, setDashboard] = useState({ totalItems: 0, totalUnits: 0, stockValue: 0, lowStockItems: 0, outOfStockItems: 0 });
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [movementType, setMovementType] = useState('IN');
+  const [itemForm, setItemForm] = useState({ sku: '', itemName: '', category: '', unit: 'pcs', minimumStockLevel: '0', unitCost: '0', description: '', status: 'ACTIVE' });
+  const [movementForm, setMovementForm] = useState({ itemId: '', quantity: '', reference: '', notes: '' });
+
+  async function refresh() {
+    setLoading(true); setError('');
+    try {
+      const [itemRows, movementRows, summary] = await Promise.all([
+        api('/inventory/items'), api('/inventory/movements'), api('/inventory/dashboard')
+      ]);
+      setItems(Array.isArray(itemRows) ? itemRows : []);
+      setMovements(Array.isArray(movementRows) ? movementRows : []);
+      setDashboard(summary || {});
+    } catch (e) { setError(e.message || 'Unable to load inventory.'); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { refresh(); }, []);
+
+  function resetItemForm() {
+    setEditing(null);
+    setItemForm({ sku: '', itemName: '', category: '', unit: 'pcs', minimumStockLevel: '0', unitCost: '0', description: '', status: 'ACTIVE' });
+  }
+  async function saveItem(e) {
+    e.preventDefault(); setSaving(true); setError(''); setSuccess('');
+    try {
+      const payload = { ...itemForm, sku: itemForm.sku.trim(), itemName: itemForm.itemName.trim(), minimumStockLevel: Number(itemForm.minimumStockLevel), unitCost: Number(itemForm.unitCost) };
+      if (!payload.sku || !payload.itemName) throw new Error('SKU and item name are required.');
+      if (payload.minimumStockLevel < 0 || payload.unitCost < 0 || !Number.isFinite(payload.minimumStockLevel) || !Number.isFinite(payload.unitCost)) throw new Error('Minimum stock and unit cost must be valid non-negative numbers.');
+      if (editing) { await api(`/inventory/items/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) }); setSuccess('Inventory item updated.'); }
+      else { await api('/inventory/items', { method: 'POST', body: JSON.stringify(payload) }); setSuccess('Inventory item added.'); }
+      resetItemForm(); await refresh();
+    } catch (e) { setError(e.message || 'Unable to save item.'); }
+    finally { setSaving(false); }
+  }
+  function editItem(item) {
+    setEditing(item);
+    setItemForm({ sku: item.sku || '', itemName: item.itemName || '', category: item.category || '', unit: item.unit || 'pcs', minimumStockLevel: String(item.minimumStockLevel ?? 0), unitCost: String(item.unitCost ?? 0), description: item.description || '', status: item.status || 'ACTIVE' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  async function deleteItem(item) {
+    if (!window.confirm(`Delete inventory item ${item.itemName} (${item.sku})?`)) return;
+    setError(''); setSuccess('');
+    try { await api(`/inventory/items/${item.id}`, { method: 'DELETE' }); setSuccess('Inventory item deleted.'); await refresh(); }
+    catch (e) { setError(e.message || 'Unable to delete item.'); }
+  }
+  async function recordMovement(e) {
+    e.preventDefault(); setSaving(true); setError(''); setSuccess('');
+    try {
+      const payload = { itemId: Number(movementForm.itemId), movementType, quantity: Number(movementForm.quantity), reference: movementForm.reference.trim(), notes: movementForm.notes.trim() };
+      if (!payload.itemId || !Number.isFinite(payload.quantity) || payload.quantity <= 0) throw new Error('Select an item and enter a quantity greater than zero.');
+      await api('/inventory/movements', { method: 'POST', body: JSON.stringify(payload) });
+      setMovementForm({ itemId: '', quantity: '', reference: '', notes: '' });
+      setSuccess(`Stock ${movementType === 'IN' ? 'received' : 'issued'} successfully.`); await refresh();
+    } catch (e) { setError(e.message || 'Unable to record stock movement.'); }
+    finally { setSaving(false); }
+  }
+  const money = value => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const lowItems = items.filter(i => Number(i.quantityOnHand || 0) <= Number(i.minimumStockLevel || 0));
+  return (
+    <section className="video-page">
+      <div className="welcome-banner">
+        <div><h2>Inventory &amp; Stock Management</h2><p>Track products, stock availability, stock receipts and issues.</p></div>
+        <button type="button" className="light" onClick={refresh}>↻ Refresh</button>
+      </div>
+      {error && <div className="alert">{error}</div>}
+      {success && <div className="alert" style={{ color: '#15803d' }}>{success}</div>}
+      <div className="cards">
+        {[
+          ['Total Items', dashboard.totalItems || 0],
+          ['Units In Stock', Number(dashboard.totalUnits || 0).toLocaleString('en-IN')],
+          ['Stock Value', money(dashboard.stockValue)],
+          ['Low Stock Items', dashboard.lowStockItems || 0],
+          ['Out of Stock', dashboard.outOfStockItems || 0]
+        ].map(([label, value]) => <div className="stat" key={label}><small>{label}</small><strong>{value}</strong></div>)}
+      </div>
+      {isAdmin && <div className="panel">
+        <h3>{editing ? 'Edit Inventory Item' : 'Add Inventory Item'}</h3>
+        <form className="entry" onSubmit={saveItem}>
+          <label>SKU<input required value={itemForm.sku} onChange={e => setItemForm({ ...itemForm, sku: e.target.value })} placeholder="e.g. IT-001" /></label>
+          <label>Item Name<input required value={itemForm.itemName} onChange={e => setItemForm({ ...itemForm, itemName: e.target.value })} placeholder="e.g. Laptop" /></label>
+          <label>Category<input value={itemForm.category} onChange={e => setItemForm({ ...itemForm, category: e.target.value })} placeholder="e.g. Electronics" /></label>
+          <label>Unit<input value={itemForm.unit} onChange={e => setItemForm({ ...itemForm, unit: e.target.value })} placeholder="pcs" /></label>
+          <label>Minimum Stock Level<input required type="number" min="0" step="0.001" value={itemForm.minimumStockLevel} onChange={e => setItemForm({ ...itemForm, minimumStockLevel: e.target.value })} /></label>
+          <label>Unit Cost (₹)<input required type="number" min="0" step="0.01" value={itemForm.unitCost} onChange={e => setItemForm({ ...itemForm, unitCost: e.target.value })} /></label>
+          <label>Description<input value={itemForm.description} onChange={e => setItemForm({ ...itemForm, description: e.target.value })} /></label>
+          <label>Status<select value={itemForm.status} onChange={e => setItemForm({ ...itemForm, status: e.target.value })}><option value="ACTIVE">ACTIVE</option><option value="INACTIVE">INACTIVE</option></select></label>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'end' }}><button disabled={saving}>{saving ? 'Saving...' : editing ? 'Update Item' : 'Add Item'}</button>{editing && <button type="button" className="light" onClick={resetItemForm}>Cancel</button>}</div>
+        </form>
+        <p className="muted">Use Stock In and Stock Out below to change on-hand quantity. This keeps a complete movement history.</p>
+      </div>}
+      <div className="panel">
+        <h3>Record Stock Movement</h3>
+        <form className="entry" onSubmit={recordMovement}>
+          <label>Movement Type<select value={movementType} onChange={e => setMovementType(e.target.value)}><option value="IN">Stock In</option><option value="OUT">Stock Out</option></select></label>
+          <label>Inventory Item<select required value={movementForm.itemId} onChange={e => setMovementForm({ ...movementForm, itemId: e.target.value })}><option value="">Select item</option>{items.filter(i => i.status !== 'INACTIVE').map(i => <option key={i.id} value={i.id}>{i.itemName} ({i.sku}) — Available: {i.quantityOnHand} {i.unit}</option>)}</select></label>
+          <label>Quantity<input required type="number" min="0.001" step="0.001" value={movementForm.quantity} onChange={e => setMovementForm({ ...movementForm, quantity: e.target.value })} /></label>
+          <label>Reference<input value={movementForm.reference} onChange={e => setMovementForm({ ...movementForm, reference: e.target.value })} placeholder="GRN / issue reference" /></label>
+          <label>Notes<input value={movementForm.notes} onChange={e => setMovementForm({ ...movementForm, notes: e.target.value })} placeholder="Optional details" /></label>
+          <button disabled={saving || !items.length}>{saving ? 'Saving...' : movementType === 'IN' ? 'Record Stock In' : 'Record Stock Out'}</button>
+        </form>
+      </div>
+      <div className="panel">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}><h3>Inventory Overview</h3><span className="muted">{items.length} items</span></div>
+        {loading ? <p className="muted">Loading inventory...</p> : !items.length ? <p className="muted">No inventory items yet. Add an item to get started.</p> : <div className="tablewrap"><table><thead><tr><th>SKU</th><th>Item</th><th>Category</th><th>Available</th><th>Minimum</th><th>Unit Cost</th><th>Stock Value</th><th>Status</th>{isAdmin && <th>Actions</th>}</tr></thead><tbody>{items.map(i => { const qty=Number(i.quantityOnHand || 0); const low=qty<=Number(i.minimumStockLevel || 0); return <tr key={i.id}><td>{i.sku}</td><td>{i.itemName}</td><td>{i.category || '—'}</td><td>{qty} {i.unit}</td><td>{i.minimumStockLevel} {i.unit}</td><td>{money(i.unitCost)}</td><td>{money(qty*Number(i.unitCost || 0))}</td><td><span className="status-chip" style={{ color: low ? '#dc2626' : '#15803d', fontWeight: 700 }}>{qty === 0 ? 'OUT_OF_STOCK' : low ? 'LOW_STOCK' : i.status}</span></td>{isAdmin && <td><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><button type="button" className="mini" onClick={() => editItem(i)}>Edit</button><button type="button" className="mini danger" onClick={() => deleteItem(i)}>Delete</button></div></td>}</tr>; })}</tbody></table></div>}
+      </div>
+      {lowItems.length > 0 && <div className="panel"><h3>Low Stock Alerts</h3>{lowItems.map(i => <p key={i.id} style={{ color: '#b45309', fontWeight: 600 }}>{i.itemName} ({i.sku}): {i.quantityOnHand} {i.unit} available; minimum level is {i.minimumStockLevel}.</p>)}</div>}
+      <div className="panel">
+        <h3>Stock Movement History</h3>
+        {!movements.length ? <p className="muted">No stock movements recorded yet.</p> : <div className="tablewrap"><table><thead><tr><th>Date</th><th>SKU</th><th>Item</th><th>Movement</th><th>Quantity</th><th>Reference</th><th>Notes</th></tr></thead><tbody>{movements.map(m => <tr key={m.id}><td>{m.createdAt ? new Date(m.createdAt).toLocaleString() : '—'}</td><td>{m.item?.sku || '—'}</td><td>{m.item?.itemName || '—'}</td><td><span className="status-chip" style={{ color: m.movementType === 'IN' ? '#15803d' : '#b45309' }}>{m.movementType}</span></td><td>{m.quantity}</td><td>{m.reference || '—'}</td><td>{m.notes || '—'}</td></tr>)}</tbody></table></div>}
+      </div>
+    </section>
+  );
+}
+
 function Table({
   rows,
   columns,
@@ -2548,7 +4164,9 @@ function Table({
   onEditDepartment,
   onDeleteDepartment,
   onUpdateDelivery,
-  onViewPOHistory
+  onViewPOHistory,
+  onDownloadCertificate,
+  onVerifyCertificate
 }) {
   if (!rows?.length) {
     return <p className="muted">No records found yet.</p>;
@@ -2569,7 +4187,9 @@ function Table({
     isPurchaseOrderTable ||
     Boolean(action) ||
     Boolean(canApprove) ||
-    Boolean(canDelete);
+    Boolean(canDelete) ||
+    Boolean(onDownloadCertificate) ||
+    Boolean(onVerifyCertificate);
 
   function displayValue(row, column) {
     if (column === 'department') {
@@ -2736,6 +4356,34 @@ function Table({
                     </>
                   )}
 
+                  {page === 'Approval Certificates' &&
+                    row.status === 'APPROVED' && (
+                    <div style={{
+                      display: 'flex',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      alignItems: 'center'
+                    }}>
+                      {onDownloadCertificate && (
+                        <button
+                          type="button"
+                          className="mini"
+                          onClick={() => onDownloadCertificate(row)}
+                        >
+                          Download PDF
+                        </button>
+                      )}
+                      {onVerifyCertificate && (
+                        <button
+                          type="button"
+                          className="mini light"
+                          onClick={() => onVerifyCertificate(row)}
+                        >
+                          Verify
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {action && isPurchaseOrderTable && (
                     <div className="po-actions">
                       {row.status === 'APPROVED' && (
@@ -2860,3 +4508,367 @@ function Table({
     </div>
   );
 }
+
+
+// ------------------------------------------------------------
+// DOCUMENT MANAGEMENT
+// ------------------------------------------------------------
+function DocumentManagementPage({ orders = [], role }) {
+  const [documents, setDocuments] = useState([]);
+  const [purchaseOrderId, setPurchaseOrderId] = useState('');
+  const [documentType, setDocumentType] = useState('QUOTATION');
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [editingDocument, setEditingDocument] = useState(null);
+  const [editDocumentType, setEditDocumentType] = useState('QUOTATION');
+  const [replacementFile, setReplacementFile] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const isAdmin = String(role || '').toUpperCase() === 'ADMIN';
+
+  async function loadDocuments() {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await api('/documents');
+      setDocuments(Array.isArray(result) ? result : []);
+    } catch (e) {
+      setError(e.message || 'Unable to load documents.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDocuments();
+  }, []);
+
+  function formatSize(bytes) {
+    const size = Number(bytes || 0);
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  async function uploadDocument(event) {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    if (!purchaseOrderId) {
+      setError('Please select a purchase order.');
+      return;
+    }
+    if (!selectedFile) {
+      setError('Please choose a file to upload.');
+      return;
+    }
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      setError('File size must not exceed 10 MB.');
+      return;
+    }
+
+    const body = new FormData();
+    body.append('file', selectedFile);
+    body.append('purchaseOrderId', purchaseOrderId);
+    body.append('documentType', documentType);
+    setUploading(true);
+    try {
+      const authToken = token();
+      const response = await fetch(`${BASE}/documents/upload`, {
+        method: 'POST',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        body
+      });
+      const responseText = await response.text();
+      if (!response.ok) {
+        let message = `Upload failed (${response.status})`;
+        try {
+          const result = responseText ? JSON.parse(responseText) : {};
+          message = result.message || result.detail || result.error || message;
+        } catch {}
+        throw new Error(message);
+      }
+      setSelectedFile(null);
+      const fileInput = window.document.getElementById('procureflow-document-file');
+      if (fileInput) fileInput.value = '';
+      setSuccess('Document uploaded successfully.');
+      await loadDocuments();
+    } catch (e) {
+      setError(e.message || 'Document upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function downloadDocument(document) {
+    setError('');
+    try {
+      const authToken = token();
+      const response = await fetch(`${BASE}/documents/${document.id}/download`, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {}
+      });
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || `Download failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const anchor = window.document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = document.originalFileName || `document-${document.id}`;
+      window.document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (e) {
+      setError(e.message || 'Unable to download document.');
+    }
+  }
+
+  async function deleteDocument(document) {
+    if (!isAdmin) return;
+    const confirmed = window.confirm(
+      `Delete "${document.originalFileName}"? This action cannot be undone.`
+    );
+    if (!confirmed) return;
+    setError('');
+    setSuccess('');
+    try {
+      await api(`/documents/${document.id}`, { method: 'DELETE' });
+      if (editingDocument?.id === document.id) {
+        setEditingDocument(null);
+        setReplacementFile(null);
+      }
+      setSuccess('Document deleted successfully.');
+      await loadDocuments();
+    } catch (e) {
+      setError(e.message || 'Unable to delete document.');
+    }
+  }
+
+  function startEdit(document) {
+    if (!isAdmin) return;
+    setEditingDocument(document);
+    setEditDocumentType(document.documentType || 'OTHER');
+    setReplacementFile(null);
+    setError('');
+    setSuccess('');
+  }
+
+  function cancelEdit() {
+    setEditingDocument(null);
+    setReplacementFile(null);
+    setError('');
+  }
+
+  async function saveEdit(event) {
+    event.preventDefault();
+    if (!editingDocument || !isAdmin) return;
+    if (replacementFile && replacementFile.size > 10 * 1024 * 1024) {
+      setError('File size must not exceed 10 MB.');
+      return;
+    }
+    const body = new FormData();
+    body.append('documentType', editDocumentType);
+    if (replacementFile) body.append('file', replacementFile);
+    setSavingEdit(true);
+    setError('');
+    setSuccess('');
+    try {
+      const authToken = token();
+      const response = await fetch(`${BASE}/documents/${editingDocument.id}`, {
+        method: 'PUT',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        body
+      });
+      const responseText = await response.text();
+      if (!response.ok) {
+        let message = `Update failed (${response.status})`;
+        try {
+          const result = responseText ? JSON.parse(responseText) : {};
+          message = result.message || result.detail || result.error || message;
+        } catch {}
+        throw new Error(message);
+      }
+      setEditingDocument(null);
+      setReplacementFile(null);
+      setSuccess('Document updated successfully.');
+      await loadDocuments();
+    } catch (e) {
+      setError(e.message || 'Unable to update document.');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function orderLabel(id) {
+    const order = orders.find(item => String(item.id) === String(id));
+    return order
+      ? `${order.orderNumber || `PO-${order.id}`} · ${order.supplierName || 'Supplier'}`
+      : `Purchase Order #${id}`;
+  }
+
+  return (
+    <section className="video-page">
+      <div className="welcome-banner">
+        <div>
+          <h2>Document Management</h2>
+          <p>Upload and securely manage quotations, invoices and supporting documents for purchase orders.</p>
+        </div>
+        <button className="light" type="button" onClick={loadDocuments} disabled={loading}>
+          {loading ? 'Refreshing...' : '↻ Refresh'}
+        </button>
+      </div>
+
+      {error && <div className="alert">{error}</div>}
+      {success && <div className="alert" style={{ color: '#15803d' }}>{success}</div>}
+
+      <div className="panel">
+        <h3>Upload Purchase Order Document</h3>
+        <form className="entry" onSubmit={uploadDocument}>
+          <label>
+            Purchase Order
+            <select required value={purchaseOrderId} onChange={event => setPurchaseOrderId(event.target.value)}>
+              <option value="">Select a purchase order</option>
+              {orders.map(order => (
+                <option key={order.id} value={order.id}>
+                  {order.orderNumber || `PO-${order.id}`} — {order.supplierName || 'Supplier'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Document Type
+            <select value={documentType} onChange={event => setDocumentType(event.target.value)}>
+              <option value="QUOTATION">Quotation</option>
+              <option value="INVOICE">Invoice</option>
+              <option value="SUPPORTING_DOCUMENT">Supporting Document</option>
+              <option value="DELIVERY_RECEIPT">Delivery Receipt</option>
+              <option value="OTHER">Other</option>
+            </select>
+          </label>
+          <label>
+            Choose File (maximum 10 MB)
+            <input
+              id="procureflow-document-file"
+              type="file"
+              required
+              accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx"
+              onChange={event => setSelectedFile(event.target.files?.[0] || null)}
+            />
+          </label>
+          {selectedFile && (
+            <p className="muted">Selected: {selectedFile.name} · {formatSize(selectedFile.size)}</p>
+          )}
+          <button type="submit" disabled={uploading || orders.length === 0}>
+            {uploading ? 'Uploading...' : 'Upload Document'}
+          </button>
+          {orders.length === 0 && (
+            <p className="muted">Create a purchase order before uploading its documents.</p>
+          )}
+        </form>
+      </div>
+
+      {isAdmin && editingDocument && (
+        <div className="panel">
+          <h3>Edit Document</h3>
+          <p className="muted">Current file: <strong>{editingDocument.originalFileName}</strong></p>
+          <form className="entry" onSubmit={saveEdit}>
+            <label>
+              Document Type
+              <select value={editDocumentType} onChange={event => setEditDocumentType(event.target.value)}>
+                <option value="QUOTATION">Quotation</option>
+                <option value="INVOICE">Invoice</option>
+                <option value="SUPPORTING_DOCUMENT">Supporting Document</option>
+                <option value="DELIVERY_RECEIPT">Delivery Receipt</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </label>
+            <label>
+              Replace File (optional, maximum 10 MB)
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx"
+                onChange={event => setReplacementFile(event.target.files?.[0] || null)}
+              />
+            </label>
+            {replacementFile && (
+              <p className="muted">Replacement: {replacementFile.name} · {formatSize(replacementFile.size)}</p>
+            )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="submit" disabled={savingEdit}>
+                {savingEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+              <button type="button" className="mini light" onClick={cancelEdit} disabled={savingEdit}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="panel">
+        <h3>Document History</h3>
+        {loading && documents.length === 0 ? (
+          <p className="muted">Loading documents...</p>
+        ) : documents.length === 0 ? (
+          <p className="muted">No documents uploaded yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>File Name</th>
+                  <th>Purchase Order</th>
+                  <th>Type</th>
+                  <th>Size</th>
+                  <th>Uploaded By</th>
+                  <th>Uploaded At</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {documents.map(document => (
+                  <tr key={document.id}>
+                    <td>{document.originalFileName || 'Unnamed file'}</td>
+                    <td>{orderLabel(document.purchaseOrderId)}</td>
+                    <td>{String(document.documentType || 'OTHER').replaceAll('_', ' ')}</td>
+                    <td>{formatSize(document.fileSize)}</td>
+                    <td>{document.uploadedBy || '—'}</td>
+                    <td>{document.uploadedAt ? new Date(document.uploadedAt).toLocaleString() : '—'}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button type="button" className="mini" onClick={() => downloadDocument(document)}>
+                          Download
+                        </button>
+                        {isAdmin && (
+                          <>
+                            <button type="button" className="mini" onClick={() => startEdit(document)}>
+                              Edit
+                            </button>
+                            <button type="button" className="mini danger" onClick={() => deleteDocument(document)}>
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <p className="muted">
+        Supported files: PDF, PNG, JPG, DOC, DOCX, XLS and XLSX. Maximum size: 10 MB.
+      </p>
+    </section>
+  );
+}
+
+
+
+

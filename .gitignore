@@ -35,3 +35,10 @@ frontend/dist/
 
 # Local README backup
 README_local_backup.md
+
+# ProcureFlow local and temporary files
+backend/uploads/
+**/*backup*
+**/*.backup
+frontend/src/App.jsx.before_forecasting
+startup-error.log

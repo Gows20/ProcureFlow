@@ -1,4 +1,3 @@
-
 package com.procureflow.model;
 
 import jakarta.persistence.*;
@@ -50,5 +49,5 @@ public class Supplier {
     public void setAddress(String v) { address = v; }
 
     public String getStatus() { return status; }
-    public void setStatus(String v) { status = v; }
+    public void setStatus(String status) { this.status = status; }
 }

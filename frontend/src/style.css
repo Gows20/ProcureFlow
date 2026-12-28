@@ -617,3 +617,105 @@ button.light { background:#edf1f8;color:#3a4b68; }
 .login-form-content button { border-radius:6px;padding:13px;background:#176d83; }
 .login-form-content .logo { width:36px;height:36px;border-radius:8px;font-size:14px; }
 @media(max-width:600px){.login-card{grid-template-columns:1fr}.login-brand{min-height:180px;padding:26px}.login-brand h1{margin-bottom:15px}.login-brand p{font-size:17px}.login-form-content{padding:26px}}
+
+
+
+/* FINAL SIDEBAR AND LOGOUT FIX */
+
+aside,
+.sidebar {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  position: sticky !important;
+  top: 0 !important;
+  align-self: flex-start;
+}
+
+aside nav,
+.sidebar nav {
+  flex-shrink: 0 !important;
+}
+
+.sidebar-bottom,
+.sidebottom {
+  display: flex !important;
+  flex-direction: column !important;
+  flex-shrink: 0 !important;
+  margin-top: auto !important;
+  padding-bottom: 20px !important;
+}
+
+.profile {
+  display: flex !important;
+  flex-shrink: 0 !important;
+  align-items: center !important;
+  min-height: 60px;
+}
+
+aside::-webkit-scrollbar,
+.sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+
+/* PASSWORD SHOW / HIDE CONTROL */
+.login-form-content .password-field {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.login-form-content .password-field > label {
+  display: block !important;
+  margin: 0 0 7px !important;
+}
+
+.login-form-content .password-input-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: stretch !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.login-form-content .password-input-row input {
+  display: block !important;
+  flex: 1 1 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+}
+
+.login-form-content .password-input-row .password-toggle {
+  display: inline-flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: relative !important;
+  z-index: 10 !important;
+  flex: 0 0 72px !important;
+  width: 72px !important;
+  min-width: 72px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin: 0 !important;
+  padding: 10px 8px !important;
+  border: 1px solid #176d83 !important;
+  border-radius: 7px !important;
+  background: #176d83 !important;
+  color: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+  cursor: pointer !important;
+  transform: none !important;
+}
+
+.login-form-content .password-input-row .password-toggle:hover {
+  background: #10576a !important;
+  color: #ffffff !important;
+}
