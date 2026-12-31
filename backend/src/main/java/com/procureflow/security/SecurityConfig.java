@@ -65,15 +65,21 @@ public class SecurityConfig {
                 ).hasRole("ADMIN")
 
                 // Audit records are restricted to administrators
-                .requestMatchers(HttpMethod.GET, "/api/audit-logs/**")
-                .hasRole("ADMIN")
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/audit-logs/**"
+                ).hasRole("ADMIN")
 
-                // Approval permissions
+                // Approval permissions: Admin, Manager and Finance Officer
                 .requestMatchers(
                     HttpMethod.PUT,
                     "/api/requisitions/*/approve",
                     "/api/requisitions/*/reject"
-                ).hasAnyRole("ADMIN", "MANAGER")
+                ).hasAnyRole(
+                    "ADMIN",
+                    "MANAGER",
+                    "FINANCE_OFFICER"
+                )
 
                 // Delete permissions
                 .requestMatchers(HttpMethod.DELETE, "/api/**")
@@ -144,4 +150,3 @@ public class SecurityConfig {
         return source;
     }
 }
-

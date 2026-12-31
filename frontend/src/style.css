@@ -719,3 +719,22 @@ aside::-webkit-scrollbar,
   background: #10576a !important;
   color: #ffffff !important;
 }
+/* Missing sidebar menu icons */
+
+nav button:nth-child(12)::before { content: "▤"; }
+nav button:nth-child(13)::before { content: "★"; }
+nav button:nth-child(14)::before { content: "🛡"; }
+nav button:nth-child(15)::before { content: "⚙"; }
+nav button:nth-child(16)::before { content: "▦"; }
+nav button:nth-child(17)::before { content: "₹"; }
+nav button:nth-child(18)::before { content: "▣"; }
+nav button:nth-child(19)::before { content: "◷"; }
+nav button:nth-child(20)::before { content: "▤"; }
+
+nav button::before {
+  display: inline-block;
+  width: 19px;
+  min-width: 19px;
+  text-align: center;
+  font-size: 16px;
+}

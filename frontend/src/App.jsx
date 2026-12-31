@@ -288,6 +288,7 @@ export default function App() {
   });
 
   const [showPassword, setShowPassword] = useState(false);
+  const [selectedRole, setSelectedRole] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
 const [chatInput, setChatInput] = useState('');
 const [chatBusy, setChatBusy] = useState(false);
@@ -299,8 +300,61 @@ const [chatMessages, setChatMessages] = useState([
 ]);
 
   const role = String(user?.role || '').toUpperCase();
-  const canApprove = ['ADMIN', 'MANAGER'].includes(role);
+  const canApprove = ['ADMIN', 'MANAGER', 'FINANCE_OFFICER'].includes(role);
   const canDelete = role === 'ADMIN';
+
+  // Role-based navigation: each role sees only its intended workspace modules.
+  const employeeSections = [
+    'Dashboard',
+    'Notifications',
+    'Procurement Requests',
+    'Create Request',
+    'Document Management'
+  ];
+
+  const financeSections = [
+    'Dashboard',
+    'Notifications',
+    'AI Procurement Insights',
+    'Procurement Requests',
+    'Approval Center',
+    'Workflow History',
+    'Budget Management',
+    'Document Management',
+    'Procurement Forecasting',
+    'Reports'
+  ];
+
+  const managerSections = [
+    'Dashboard',
+    'Notifications',
+    'AI Procurement Insights',
+    'Supplier Management',
+    'Supplier Compliance',
+    'Procurement Requests',
+    'Create Request',
+    'Approval Center',
+    'Workflow History',
+    'Purchase Order Management',
+    'Document Management',
+    'Supplier Performance',
+    'Supplier Risk Prediction',
+    'Budget Management',
+    'Inventory & Stock Management',
+    'Procurement Forecasting',
+    'Reports'
+  ];
+
+  // ADMIN receives every section, including Audit Logs and administration settings.
+  const visibleSections = role === 'EMPLOYEE'
+    ? employeeSections
+    : role === 'FINANCE_OFFICER'
+    ? financeSections
+    : role === 'MANAGER'
+    ? managerSections
+    : role === 'ADMIN'
+    ? sections
+    : ['Dashboard', 'Notifications'];
 
   // Resolve supplier IDs and supplier names consistently.
   function resolveSupplierName(value, supplierId = null) {
@@ -385,8 +439,14 @@ const [chatMessages, setChatMessages] = useState([
 
   async function signIn(e) {
     e.preventDefault();
-    setBusy(true);
     setError('');
+
+    if (!selectedRole) {
+      setError('Please select your role to continue.');
+      return;
+    }
+
+    setBusy(true);
 
     try {
       const response = await fetch(`${BASE}/auth/login`, {
@@ -401,6 +461,10 @@ const [chatMessages, setChatMessages] = useState([
 
       if (!response.ok) {
         throw new Error(result.message || 'Login failed');
+      }
+
+      if (String(result.role || '').toUpperCase() !== selectedRole) {
+        throw new Error(`This account does not belong to the ${selectedRole.replaceAll('_', ' ')} role. Please select the correct role.`);
       }
 
       sessionStorage.setItem('pf_user', JSON.stringify(result));
@@ -1106,6 +1170,90 @@ const [chatMessages, setChatMessages] = useState([
               </div>
             </div>
 
+            <div style={{
+              margin: '4px 0 16px',
+              padding: '12px',
+              border: '1px solid #e1e8ef',
+              borderRadius: '10px',
+              background: '#f8fafc'
+            }}>
+              <div style={{
+                fontSize: '14px',
+                fontWeight: 700,
+                color: '#243b55',
+                marginBottom: '9px'
+              }}>
+                Select Your Role
+              </div>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                gap: '8px',
+                width: '100%'
+              }}>
+                {[
+                  { value: 'EMPLOYEE', label: 'Employee', username: 'employee', symbol: '👤' },
+                  { value: 'MANAGER', label: 'Manager', username: 'manager', symbol: '👥' },
+                  { value: 'FINANCE_OFFICER', label: 'Finance Officer', username: 'finance', symbol: '₹' },
+                  { value: 'ADMIN', label: 'Admin', username: 'admin', symbol: '⚙' }
+                ].map(option => {
+                  const active = selectedRole === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedRole(option.value);
+                        setLogin({ username: option.username, password: 'Procure@123' });
+                        setError('');
+                      }}
+                      style={{
+                        appearance: 'none',
+                        WebkitAppearance: 'none',
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'flex-start',
+                        gap: '9px',
+                        width: '100%',
+                        minWidth: 0,
+                        minHeight: '48px',
+                        margin: 0,
+                        padding: '8px 10px',
+                        border: active ? '1.5px solid #197887' : '1px solid #d9e1e8',
+                        borderRadius: '8px',
+                        background: active ? '#edf8f9' : '#ffffff',
+                        color: '#243b55',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        lineHeight: 1.25,
+                        textAlign: 'left',
+                        boxSizing: 'border-box',
+                        boxShadow: active ? '0 0 0 1px rgba(25,120,135,0.08)' : 'none'
+                      }}
+                    >
+                      <span aria-hidden="true" style={{ fontSize: '17px', lineHeight: 1, flex: '0 0 auto' }}>{option.symbol}</span>
+                      <span style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{option.label}</span>
+                      <span aria-hidden="true" style={{
+                        marginLeft: 'auto',
+                        flex: '0 0 15px',
+                        width: '15px',
+                        height: '15px',
+                        borderRadius: '50%',
+                        border: active ? '5px solid #197887' : '1.5px solid #9aa7b4',
+                        boxSizing: 'border-box'
+                      }} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {error && <p className="error">{error}</p>}
 
             <button disabled={busy}>
@@ -1182,9 +1330,7 @@ const [chatMessages, setChatMessages] = useState([
         </div>
 
         <nav>
-          {sections
-            .filter(section => section !== 'Audit Logs' || role === 'ADMIN')
-            .map(section => (
+          {visibleSections.map(section => (
             <button
               key={section}
               className={
@@ -1623,14 +1769,16 @@ const [chatMessages, setChatMessages] = useState([
                   Manage your suppliers, procurement requests and approval workflows from one place.
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  setPage('Create Request');
-                  setForm({});
-                }}
-              >
-                + Create New Request
-              </button>
+              {role !== 'FINANCE_OFFICER' && (
+                <button
+                  onClick={() => {
+                    setPage('Create Request');
+                    setForm({});
+                  }}
+                >
+                  + Create New Request
+                </button>
+              )}
             </div>
 
             <h3 className="section-heading">Procurement Overview</h3>
@@ -1787,7 +1935,7 @@ const [chatMessages, setChatMessages] = useState([
                   ['Inventory & Stock Management', 'Manage items, stock levels and movements', 'Inventory & Stock Management'],
                   ['Document Management', 'Upload, download and manage purchase order documents', 'Document Management'],
                   ['Procurement Forecasting', 'Predict upcoming procurement demand and spending', 'Procurement Forecasting']
-                ].map(([name, desc, target]) => (
+                ].filter(([name]) => visibleSections.includes(name)).map(([name, desc, target]) => (
                   <button
                     key={name}
                     className="module-tile"
